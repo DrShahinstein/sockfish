@@ -84,3 +84,8 @@ cd sockfish
 bash build.sh
 bash run.sh
 ```
+
+## Screenshot
+
+<img width="1920" height="1080" alt="Image" src="https://github.com/user-attachments/assets/092cfa80-4190-4078-aa36-329cfcba743e" />
+
