@@ -8,6 +8,9 @@
 #include "transposition_table.h"
 #include "search.h"
 #include "config.h"
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +28,9 @@ typedef struct {
 /* Internal Helpers */
 static bool next_token(const char **cursor, UciToken *token);
 static bool token_equals(UciToken token, const char *expected);
+static bool token_iequals(UciToken token, const char *expected);
+static bool parse_token_int(UciToken token, int min, int max, int *value);
+static bool parse_token_u64(UciToken token, U64 *value);
 static bool uci_parse_fen(const char *fen, SF_Context *ctx);
 static bool uci_parse_fen_tokens(const UciToken fields[6], SF_Context *ctx);
 static Move uci_parse_move(SF_Context *ctx, UciToken move_token);
@@ -40,7 +46,6 @@ static void handle_go(const char *line, const SF_Context *uci_ctx, const SF_Conf
 
 /* Async Logic */
 static void *async_search_thread_main(void *arg);
-static void async_search_reap(void);
 static void async_search_start(const SF_Context *base_ctx, int threads);
 static void async_search_request_stop(void);
 static void async_search_shutdown(void);
@@ -126,27 +131,39 @@ static void handle_uci(const SF_Config *cfg) {
 }
 
 static void handle_setoption(const char *line, SF_Config *cfg) {
-  char *name_ptr = strstr(line, "name ");
-  char *val_ptr  = strstr(line, "value ");
+  const char *cursor = line;
+  UciToken token;
 
-  if (!name_ptr || !val_ptr)
+  if (!next_token(&cursor, &token) || !token_equals(token, "setoption"))
     return;
 
-  name_ptr += 5;
-  val_ptr  += 6;
+  if (!next_token(&cursor, &token) || !token_iequals(token, "name"))
+    return;
 
-  if (strncmp(name_ptr, "Hash", 4) == 0) {
+  UciToken name_token;
+  if (!next_token(&cursor, &name_token))
+    return;
+
+  UciToken value_keyword;
+  if (!next_token(&cursor, &value_keyword) || !token_iequals(value_keyword, "value"))
+    return;
+
+  UciToken value_token;
+  if (!next_token(&cursor, &value_token))
+    return;
+
+  if (token_iequals(name_token, "Hash")) {
     int new_hash;
-    if (parse_bounded_int(val_ptr, SF_TT_SIZE_MB_MIN, SF_TT_SIZE_MB_MAX, &new_hash) && new_hash != cfg->tt_size_mb) {
+    if (parse_token_int(value_token, SF_TT_SIZE_MB_MIN, SF_TT_SIZE_MB_MAX, &new_hash) && new_hash != cfg->tt_size_mb) {
       async_search_shutdown();
       cfg->tt_size_mb = new_hash;
       tt_free();
       tt_init(cfg->tt_size_mb);
     }
   }
-  else if (strncmp(name_ptr, "Threads", 7) == 0) {
+  else if (token_iequals(name_token, "Threads")) {
     int new_threads;
-    if (parse_bounded_int(val_ptr, SF_THREADS_MIN, SF_THREADS_MAX, &new_threads))
+    if (parse_token_int(value_token, SF_THREADS_MIN, SF_THREADS_MAX, &new_threads))
       cfg->threads = new_threads;
   }
 }
@@ -218,42 +235,95 @@ static void handle_go(const char *line, const SF_Context *uci_ctx, const SF_Conf
 }
 
 static void parse_go(const char *line, SF_Context *ctx) {
-  int wtime=0, btime=0, winc=0, binc=0, movetime=0;
+  int wtime     = 0;
+  int btime     = 0;
+  int winc      = 0;
+  int binc      = 0;
+  int movestogo = 0;
+  int movetime  = 0;
+  bool has_movetime = false;
+  bool has_clock    = false;
 
   ctx->time_limit  = 0;
   ctx->depth_limit = 0;
   ctx->nodes_limit = 0;
   ctx->infinite    = false;
 
-  if (strstr(line, "infinite"))
-    ctx->infinite = true;
+  const char *cursor = line;
+  UciToken token;
 
-  if (strstr(line, "depth"))
-    sscanf(strstr(line, "depth") + 6, "%d", &ctx->depth_limit);
+  if (!next_token(&cursor, &token) || !token_equals(token, "go"))
+    return;
 
-  if (strstr(line, "nodes"))
-    sscanf(strstr(line, "nodes") + 6, "%llu", (unsigned long long *)&ctx->nodes_limit);
+  while (next_token(&cursor, &token)) {
+    if (token_equals(token, "infinite")) {
+      ctx->infinite = true;
+    } else if (token_equals(token, "depth")) {
+      UciToken val;
+      int parsed;
+      if (next_token(&cursor, &val) && parse_token_int(val, 1, INT_MAX, &parsed))
+        ctx->depth_limit = parsed;
+    } else if (token_equals(token, "nodes")) {
+      UciToken val;
+      U64 parsed;
+      if (next_token(&cursor, &val) && parse_token_u64(val, &parsed) && parsed > 0)
+        ctx->nodes_limit = parsed;
+    } else if (token_equals(token, "movetime")) {
+      UciToken val;
+      if (next_token(&cursor, &val) && parse_token_int(val, 1, INT_MAX, &movetime))
+        has_movetime = true;
+    } else if (token_equals(token, "wtime")) {
+      UciToken val;
+      if (next_token(&cursor, &val) && parse_token_int(val, 0, INT_MAX, &wtime))
+        has_clock = true;
+    } else if (token_equals(token, "btime")) {
+      UciToken val;
+      if (next_token(&cursor, &val) && parse_token_int(val, 0, INT_MAX, &btime))
+        has_clock = true;
+    } else if (token_equals(token, "winc")) {
+      UciToken val;
+      if (next_token(&cursor, &val))
+        parse_token_int(val, 0, INT_MAX, &winc);
+    } else if (token_equals(token, "binc")) {
+      UciToken val;
+      if (next_token(&cursor, &val))
+        parse_token_int(val, 0, INT_MAX, &binc);
+    } else if (token_equals(token, "movestogo")) {
+      UciToken val;
+      if (next_token(&cursor, &val))
+        parse_token_int(val, 1, INT_MAX, &movestogo);
+    }
+  }
 
-  if (strstr(line, "movetime")) {
-    sscanf(strstr(line, "movetime") + 9, "%d", &movetime);
-    ctx->time_limit = movetime;
+  if (has_movetime) {
+    ctx->time_limit = (U64)movetime;
     return;
   }
 
-  if (ctx->infinite || ctx->depth_limit || ctx->nodes_limit)
+  if (ctx->infinite || ctx->depth_limit > 0 || ctx->nodes_limit > 0)
     return;
 
-  if (strstr(line, "wtime")) sscanf(strstr(line, "wtime") + 5, "%d", &wtime);
-  if (strstr(line, "btime")) sscanf(strstr(line, "btime") + 5, "%d", &btime);
-  if (strstr(line, "winc"))  sscanf(strstr(line, "winc")  + 5, "%d", &winc);
-  if (strstr(line, "binc"))  sscanf(strstr(line, "binc")  + 5, "%d", &binc);
+  if (!has_clock) {
+    ctx->time_limit = 50;
+    return;
+  }
 
   int time_left = (ctx->search_color == WHITE) ? wtime : btime;
   int inc       = (ctx->search_color == WHITE) ? winc  : binc;
+  int divisor   = (movestogo > 0) ? movestogo : 30;
+  int allocated = (time_left / divisor) + (inc / 2);
 
-  ctx->time_limit = (time_left / 30) + (inc / 2);
-  if (ctx->time_limit < 50)
-    ctx->time_limit = 50;
+  if (time_left > 0) {
+    int max_alloc = (time_left > 50) ? (time_left - 20) : time_left;
+    if (allocated > max_alloc)
+      allocated = max_alloc;
+    if (allocated < 1)
+      allocated = 1;
+  } else if (allocated < 50) {
+    allocated = 50;
+  }
+
+  ctx->time_limit = (U64)allocated;
 }
 
 static void print_best(Move best) {
@@ -307,6 +377,49 @@ static bool next_token(const char **cursor, UciToken *token) {
 static bool token_equals(UciToken token, const char *expected) {
   size_t expected_length = strlen(expected);
   return token.length == expected_length && memcmp(token.text, expected, expected_length) == 0;
+}
+
+static bool token_iequals(UciToken token, const char *expected) {
+  size_t expected_length = strlen(expected);
+  if (token.length != expected_length)
+    return false;
+
+  for (size_t i = 0; i < expected_length; ++i) {
+    if (tolower((unsigned char)token.text[i]) != tolower((unsigned char)expected[i]))
+      return false;
+  }
+
+  return true;
+}
+
+static bool parse_token_int(UciToken token, int min, int max, int *value) {
+  if (token.length == 0 || token.length >= 32)
+    return false;
+
+  char buf[32];
+  memcpy(buf, token.text, token.length);
+  buf[token.length] = '\0';
+
+  return parse_bounded_int(buf, min, max, value);
+}
+
+static bool parse_token_u64(UciToken token, U64 *value) {
+  if (token.length == 0 || token.length >= 32 || token.text[0] == '-')
+    return false;
+
+  char buf[32];
+  memcpy(buf, token.text, token.length);
+  buf[token.length] = '\0';
+
+  errno = 0;
+  char *end = NULL;
+  unsigned long long parsed = strtoull(buf, &end, 10);
+
+  if (end == buf || *end != '\0' || errno == ERANGE)
+    return false;
+
+  *value = (U64)parsed;
+  return true;
 }
 
 static bool uci_parse_fen(const char *fen, SF_Context *ctx) {
@@ -371,18 +484,8 @@ static void *async_search_thread_main(void *arg) {
   return NULL;
 }
 
-static void async_search_reap(void) {
-  if (async_search.thread_valid && !atomic_load(&async_search.running)) {
-    pthread_join(async_search.thread, NULL);
-    async_search.thread_valid = false;
-  }
-}
-
 static void async_search_start(const SF_Context *base_ctx, int threads) {
-  if (atomic_load(&async_search.running))
-    return;
-
-  async_search_reap();
+  async_search_shutdown();
 
   async_search.ctx             = *base_ctx;
   async_search.ctx.threads     = threads;

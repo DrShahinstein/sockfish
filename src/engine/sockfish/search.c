@@ -908,18 +908,37 @@ static void send_uci_info(const SF_Context *ctx, const HelperThreadData *thread_
 
   int hashfull = tt_get_hashfull();
 
-  printf("info depth %d score %s time %llu nodes %llu nps %llu hashfull %d pv", depth, score_str,
+  char line[512];
+  int offset = snprintf(line, sizeof(line),
+      "info depth %d score %s time %llu nodes %llu nps %llu hashfull %d pv",
+      depth, score_str,
       (unsigned long long) elapsed,
       (unsigned long long) total_nodes,
       (unsigned long long) nps,
       hashfull
   );
 
-  for (int i=0; i < pv_length; ++i) {
+  if (offset < 0)
+    return;
+
+  size_t pos = (size_t)offset;
+  for (int i = 0; i < pv_length && pos + 7 < sizeof(line); ++i) {
     char move_buf[6];
     move_to_uci_string(pv_line[i], move_buf);
-    printf(" %s", move_buf);
+    int written = snprintf(line + pos, sizeof(line) - pos, " %s", move_buf);
+    if (written < 0)
+      break;
+    pos += (size_t)written;
   }
-  printf("\n");
+
+  if (pos + 1 < sizeof(line)) {
+    line[pos++] = '\n';
+    line[pos]   = '\0';
+  } else {
+    line[sizeof(line) - 2] = '\n';
+    line[sizeof(line) - 1] = '\0';
+  }
+
+  fputs(line, stdout);
   fflush(stdout);
 }
