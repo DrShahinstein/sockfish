@@ -7,6 +7,7 @@
 #define MATE_SCORE 9000000
 #define MATE_BOUND 8000000
 #define MAX_DEPTH 40
+#define RULE50_TT_CUTOFF_THRESHOLD 90
 
 static const int ROOT_PLY=0;
 static const int ALLOW_NULL=true;
@@ -39,4 +40,8 @@ static inline int clamp_int(int value, int min, int max) {
   if (value < min) return min;
   if (value > max) return max;
   return value;
+}
+
+static inline bool allow_tt_store(const SF_Context *ctx) {
+  return ctx->halfmove_clock < RULE50_TT_CUTOFF_THRESHOLD;
 }

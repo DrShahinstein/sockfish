@@ -27,6 +27,7 @@ static void update_history_heuristic(SF_Context *ctx, Move cutoff_move, const Mo
 static void send_uci_info(const SF_Context *ctx, int max_score_so_far, int depth);
 
 Move sf_search(SF_Context *ctx) {
+  tt_new_search();
   ctx->nodes        = 0;
   ctx->synced_nodes = 0;
   ctx->start_time   = get_time_ms();
@@ -128,8 +129,10 @@ Move sf_search(SF_Context *ctx) {
 
     if (should_stop(ctx)) break;
 
-    int tt_record_score = score_to_tt(max_score_so_far, ROOT_PLY);
-    tt_record(sf_tt_hash_key(ctx), depth, tt_record_score, TT_EXACT, best_so_far);
+    if (allow_tt_store(ctx)) {
+      int tt_record_score = score_to_tt(max_score_so_far, ROOT_PLY);
+      tt_record(sf_tt_hash_key(ctx), depth, tt_record_score, TT_EXACT, best_so_far);
+    }
 
     best_move = best_so_far;
 
@@ -312,8 +315,10 @@ int negamax(SF_Context *ctx, int depth, int ply, int alpha, int beta, bool allow
     flag = TT_EXACT;
   }
 
-  int tt_record_score = score_to_tt(max_score, ply);
-  tt_record(sf_tt_hash_key(ctx), depth, tt_record_score, flag, best_move);
+  if (allow_tt_store(ctx)) {
+    int tt_record_score = score_to_tt(max_score, ply);
+    tt_record(sf_tt_hash_key(ctx), depth, tt_record_score, flag, best_move);
+  }
 
   return max_score;
 }
@@ -360,7 +365,8 @@ int quiescence_search(SF_Context *ctx, int ply, int alpha, int beta) {
       if (!stand_pat_is_legal(ctx, &movelist))
         return 0;
 
-      tt_record(sf_tt_hash_key(ctx), DEPTH_0, stand_pat, TT_BETA, MOVE_NONE);
+      if (allow_tt_store(ctx))
+        tt_record(sf_tt_hash_key(ctx), DEPTH_0, stand_pat, TT_BETA, MOVE_NONE);
       return beta;
     }
 
@@ -404,8 +410,10 @@ int quiescence_search(SF_Context *ctx, int ply, int alpha, int beta) {
     }
 
     if (score >= beta) {
-      int tt_record_score = score_to_tt(score, ply);
-      tt_record(sf_tt_hash_key(ctx), DEPTH_0, tt_record_score, TT_BETA, best_move);
+      if (allow_tt_store(ctx)) {
+        int tt_record_score = score_to_tt(score, ply);
+        tt_record(sf_tt_hash_key(ctx), DEPTH_0, tt_record_score, TT_BETA, best_move);
+      }
       return beta;
     }
 
@@ -432,8 +440,10 @@ int quiescence_search(SF_Context *ctx, int ply, int alpha, int beta) {
     flag = TT_EXACT;
   }
 
-  int tt_record_score = score_to_tt(max_score, ply);
-  tt_record(sf_tt_hash_key(ctx), DEPTH_0, tt_record_score, flag, best_move);
+  if (allow_tt_store(ctx)) {
+    int tt_record_score = score_to_tt(max_score, ply);
+    tt_record(sf_tt_hash_key(ctx), DEPTH_0, tt_record_score, flag, best_move);
+  }
 
   return alpha;
 }
@@ -686,7 +696,7 @@ static bool try_tt_cutoff(const SF_Context *ctx, int depth, int ply, int alpha, 
     return false;
 
   *best_move = data.best_move;
-  if (data.depth < depth)
+  if (ctx->halfmove_clock >= RULE50_TT_CUTOFF_THRESHOLD || data.depth < depth)
     return false;
 
   int decoded_score = score_from_tt(data.score, ply);

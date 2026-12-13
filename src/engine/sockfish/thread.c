@@ -67,8 +67,10 @@ void *helper_search_thread(void *arg) {
 
     if (should_stop(&ctx)) break;
 
-    int tt_record_score = score_to_tt(max_score_so_far, ROOT_PLY);
-    tt_record(sf_tt_hash_key(&ctx), search_depth, tt_record_score, TT_EXACT, best_so_far);
+    if (allow_tt_store(&ctx)) {
+      int tt_record_score = score_to_tt(max_score_so_far, ROOT_PLY);
+      tt_record(sf_tt_hash_key(&ctx), search_depth, tt_record_score, TT_EXACT, best_so_far);
+    }
 
     best_move = best_so_far;
   }

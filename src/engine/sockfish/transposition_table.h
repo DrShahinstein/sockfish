@@ -1,23 +1,27 @@
 #pragma once
 
 #include "sockfish.h"
+#include <stddef.h>
 #include <stdatomic.h>
 
 /*
  * 64-bit TT Payload Bit Layout:
  *
- *  [62]       [57..56]    [55..48]    [47..32]    [31..0]
- *   |            |           |           |           |
- *   |            |           |           |           +-- Score (32 bit, int32_t)
- *   |            |           |           +-------------- Best Move (16 bit, Move)
- *   |            |           +-------------------------- Depth (8 bit, uint8_t)
- *   |            +-------------------------------------- Flag (2 bit, TT_Flag)
- *   +--------------------------------------------------- Occupied Flag (1 bit)
+ *  [62]       [61..58]    [57..56]    [55..48]    [47..32]    [31..0]
+ *   |            |           |           |           |           |
+ *   |            |           |           |           |           +-- Score (32 bit, int32_t)
+ *   |            |           |           |           +-------------- Best Move (16 bit, Move)
+ *   |            |           |           +-------------------------- Depth (8 bit, uint8_t)
+ *   |            |           +-------------------------------------- Flag (2 bit, TT_Flag)
+ *   |            +-------------------------------------------------- Generation (4 bit, uint8_t)
+ *   +--------------------------------------------------------------- Occupied Flag (1 bit)
  */
 #define TT_SCORE_SHIFT     0
 #define TT_MOVE_SHIFT     32
 #define TT_DEPTH_SHIFT    48
 #define TT_FLAG_SHIFT     56
+#define TT_GEN_SHIFT      58
+#define TT_GEN_MASK       UINT64_C(0xF)
 #define TT_OCCUPIED_MASK  (UINT64_C(1) << 62)
 
 typedef enum {
@@ -40,10 +44,11 @@ typedef struct {
 } TT_Data;
 
 extern TT_Entry *tt_table;
-extern int tt_num_entries;
+extern size_t tt_num_entries;
 
 void tt_init(int size_mb);
 void tt_clear(void);
+void tt_new_search(void);
 void tt_free(void);
 
 bool tt_probe(U64 hash_key, TT_Data *data);
