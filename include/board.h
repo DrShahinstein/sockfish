@@ -2,7 +2,7 @@
 
 #define SQ 100
 #define BOARD_SIZE (SQ * 8)
-#define PIECE_PATH "assets/pieces/%c.png"
+#define PIECE_PATH "assets/pieces/%c%c.png"
 #define MAX_HISTORY 512
 #define MAX_ARROWS 64
 #define MAX_HIGHLIGHTS 64

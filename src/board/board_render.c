@@ -18,7 +18,9 @@ void render_board_init(SDL_Renderer *renderer) {
   char path[256];
 
   for (const char *c = pieces; *c; ++c) {
-    SDL_snprintf(path, sizeof path, PIECE_PATH, *c);
+    char color_prefix = SDL_isupper(*c) ? 'w' : 'b';
+    char piece_char   = (char)SDL_tolower(*c);
+    SDL_snprintf(path, sizeof path, PIECE_PATH, color_prefix, piece_char);
     SDL_Surface *surf = IMG_Load(path);
 
     if (!surf) {

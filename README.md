@@ -55,20 +55,9 @@ brew install sdl3 sdl3_image sdl3_ttf
 
 ### Windows (MSYS2)
 
-The file system in Windows is case-insensitive, which means files like q.png and Q.png are treated as the same file.
-
-So, you would first need to fix this jerky Windows issue. Create an empty folder "Sockfish" by yourself and make it case-sensitive:
+Use the MSYS2 **mingw** terminal:
 
 ```
-# supervisor windows termnial
-fsutil.exe file setCaseSensitiveInfo C:\YourPath\Sockfish enable
-```
-
-Clone the repo into that directory. Keep going with msys2 --**mingw**-- terminal.
-
-```
-cd Sockfish 
-
 pacman -S                   \
 git                         \
 mingw-w64-x86_64-gcc        \
