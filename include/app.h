@@ -20,5 +20,4 @@ typedef struct {
 } AppState;
 
 void sdl(void);
-void uci(void);
 

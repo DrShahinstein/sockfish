@@ -6,7 +6,6 @@
 #include "board_render.h"
 #include "engine.h"
 #include "sockfish/config.h"
-#include "sockfish/uci.h"
 #include "sockfish/transposition_table.h"
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
@@ -111,11 +110,6 @@ quit:
   TTF_Quit();
   SDL_Quit();
 }
-
-void uci(void) {
-  uci_loop(); // sockfish/uci.c
-}
-
 
 static void check_config(AppState *app) {
   U64 current_ticks = SDL_GetTicks();
