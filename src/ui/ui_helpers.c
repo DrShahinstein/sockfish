@@ -47,12 +47,7 @@ int wrap_text_into_lines(TTF_Font *font, const char *text, float max_w, char **l
       int chunk_len = end - start + 1;
       if (chunk_len >= max_buf_size) break;
 
-      char temp_char = text[end + 1];
-      ((char *)text)[end + 1] = '\0';
-
-      TTF_MeasureString(font, &text[start], 0, 0, &w, NULL);
-
-      ((char *)text)[end + 1] = temp_char;
+      TTF_MeasureString(font, &text[start], (size_t)chunk_len, 0, &w, NULL);
 
       if (w > (int)max_w) {
         if (last_space > start && last_space < end) {
