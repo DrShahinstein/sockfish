@@ -21,7 +21,7 @@ void board_handle_event(SDL_Event *e, BoardState *board) {
     board->selected_piece.active = false;
 
     if (e->button.button == SDL_BUTTON_LEFT) {
-      if (board->game_result != GAME_ONGOING) {
+      if (board->game_result != GAME_ONGOING || board->promo.active) {
         board->drag.active = false;
         return;
       }
@@ -219,6 +219,8 @@ static void piece_movements(BoardState *board, float mx, float my) {
     if (is_castling_move(board, move)) {
       perform_castling(board, move);
 
+      board->ep_row                = NO_ENPASSANT;
+      board->ep_col                = NO_ENPASSANT;
       board->turn                  = (board->turn == WHITE) ? BLACK : WHITE;
       board->selected_piece.active = false;
       board->drag.active           = false;
