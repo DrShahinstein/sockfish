@@ -11,14 +11,12 @@
 #include <pthread.h>
 
 static bool try_tt_cutoff(const SF_Context *ctx, int depth, int ply, int alpha, int beta, int *score, Move *best_move);
-static bool threefold_repetition(const SF_Context *ctx);
+static bool is_repetition_draw(const SF_Context *ctx, int ply);
 static bool fifty_move_draw(SF_Context *ctx, int ply, int *draw_or_mate);
 static bool likely_giving_check(Move move, PieceType attacker, const CheckMasks *masks);
 static int piece_value(PieceType p);
 static bool has_non_pawn_material(const SF_Context *ctx);
-static bool movelist_has_legal_move(SF_Context *ctx, const MoveList *movelist);
 static bool position_has_legal_move(SF_Context *ctx);
-static bool stand_pat_is_legal(SF_Context *ctx, const MoveList *noisy_moves);
 static int get_null_move_reduction(int depth, int static_eval, int beta);
 static int get_lmr_reduction(int depth, int legal_moves, bool is_quiet, bool gives_check, bool in_check);
 static void save_killer_move(SF_Context *ctx, Move move, int ply);
@@ -174,7 +172,7 @@ int negamax(SF_Context *ctx, int depth, int ply, int alpha, int beta, bool allow
   if (check_stop_conditions(ctx))
     return 0;
 
-  if (threefold_repetition(ctx))
+  if (is_repetition_draw(ctx, ply))
     return 0;
 
   if (is_insufficient_material(&ctx->bitboard_set))
@@ -333,7 +331,7 @@ int quiescence_search(SF_Context *ctx, int ply, int alpha, int beta) {
   if (ply >= SF_MAX_PLY)
     return sf_evaluate_position(ctx); // avoid potential stack overflow (shouldn't happen)
 
-  if (threefold_repetition(ctx))
+  if (is_repetition_draw(ctx, ply))
     return 0;
 
   if (is_insufficient_material(&ctx->bitboard_set))
@@ -357,21 +355,16 @@ int quiescence_search(SF_Context *ctx, int ply, int alpha, int beta) {
 
   if (!in_check) {
     int stand_pat = sf_evaluate_position(ctx);
-
-    if (stand_pat > max_score)
-      max_score = stand_pat;
+    max_score     = stand_pat;
 
     if (stand_pat >= beta) {
-      if (!stand_pat_is_legal(ctx, &movelist))
-        return 0;
-
       if (allow_tt_store(ctx))
-        tt_record(sf_tt_hash_key(ctx), DEPTH_0, stand_pat, TT_BETA, MOVE_NONE);
-      return beta;
+        tt_record(sf_tt_hash_key(ctx), DEPTH_0, score_to_tt(stand_pat, ply), TT_BETA, MOVE_NONE);
+      return stand_pat;
     }
 
     if (stand_pat > alpha)
-      alpha = stand_pat; 
+      alpha = stand_pat;
   }
 
   Move best_so_far = tt_move;
@@ -414,23 +407,16 @@ int quiescence_search(SF_Context *ctx, int ply, int alpha, int beta) {
         int tt_record_score = score_to_tt(score, ply);
         tt_record(sf_tt_hash_key(ctx), DEPTH_0, tt_record_score, TT_BETA, best_move);
       }
-      return beta;
+      return score;
     }
 
     if (score > alpha) {
       alpha = score;
-    } 
+    }
   }
 
-  if (legal_moves == 0) {
-    /* Checkmate */
-    if (in_check)
-      return -MATE_SCORE + ply;
-
-    /* Stalemate */
-    if (!position_has_legal_move(ctx))
-      return 0;
-  }
+  if (legal_moves == 0 && in_check)
+    return -MATE_SCORE + ply;
 
   TT_Flag flag;
 
@@ -445,7 +431,7 @@ int quiescence_search(SF_Context *ctx, int ply, int alpha, int beta) {
     tt_record(sf_tt_hash_key(ctx), DEPTH_0, tt_record_score, flag, best_move);
   }
 
-  return alpha;
+  return max_score;
 }
 
 bool null_move_search(SF_Context *ctx, int depth, int ply, int beta, int static_eval) {
@@ -644,24 +630,39 @@ void format_score(int score, char *buf) {
 int extract_pv(const SF_Context *ctx, Move *pv_line, int max_len) {
   int count = 0;
   SF_Context temp_ctx = *ctx;
+  U64 seen_hashes[MAX_DEPTH];
+
+  if (max_len > MAX_DEPTH)
+    max_len = MAX_DEPTH;
 
   while (count < max_len) {
-    TT_Data tt_data;
-    if (!tt_probe(sf_tt_hash_key(&temp_ctx), &tt_data) || tt_data.best_move == MOVE_NONE) {
-      break;
+    bool cycle = false;
+    for (int i = 0; i < count; ++i) {
+      if (seen_hashes[i] == temp_ctx.hash_key) {
+        cycle = true;
+        break;
+      }
     }
+    if (cycle)
+      break;
+
+    seen_hashes[count] = temp_ctx.hash_key;
+
+    TT_Data tt_data;
+    if (!tt_probe(sf_tt_hash_key(&temp_ctx), &tt_data) || tt_data.best_move == MOVE_NONE)
+      break;
 
     Move tt_move = tt_data.best_move;
 
     bool valid = false;
     MoveList list = generate_pseudo_legal_moves(&temp_ctx);
-    for (int i=0; i < list.count; ++i) {
-      if (list.moves[i] == tt_move) {
+    for (int i = 0; i < list.count; ++i) {
+      if (list.moves[i] == tt_move && is_move_legal(&temp_ctx, tt_move)) {
         valid = true;
         break;
       }
     }
-    
+
     if (!valid)
       break;
 
@@ -712,7 +713,7 @@ static bool try_tt_cutoff(const SF_Context *ctx, int depth, int ply, int alpha, 
   return true;
 }
 
-static bool threefold_repetition(const SF_Context *ctx) {
+static bool is_repetition_draw(const SF_Context *ctx, int ply) {
   if (ctx->history_count <= 0 || ctx->pos_history[ctx->history_head] != ctx->hash_key || ctx->in_null_search)
     return false;
 
@@ -722,14 +723,18 @@ static bool threefold_repetition(const SF_Context *ctx) {
   if (reversible_plies > available_plies)
     reversible_plies = available_plies;
 
-  int repetitions = 0;
-  for (int distance = 0; distance <= reversible_plies; distance += 2) {
+  int repetitions = 1;
+  for (int distance = 2; distance <= reversible_plies; distance += 2) {
     int history_index = ctx->history_head - distance;
     if (history_index < 0)
       history_index += SF_MAX_HIST;
 
-    if (ctx->pos_history[history_index] == ctx->hash_key && ++repetitions >= 3)
-      return true;
+    if (ctx->pos_history[history_index] == ctx->hash_key) {
+      if (distance < ply)
+        return true;
+      if (++repetitions >= 3)
+        return true;
+    }
   }
 
   return false;
@@ -793,29 +798,15 @@ static bool has_non_pawn_material(const SF_Context *ctx) {
   return (bbs->knights[us] | bbs->bishops[us] | bbs->rooks[us] | bbs->queens[us]) != 0;
 }
 
-/* Returns as soon as one move in an already-generated candidate list is legal. */
-static bool movelist_has_legal_move(SF_Context *ctx, const MoveList *movelist) {
-  for (int i = 0; i < movelist->count; ++i) {
-    MoveHistory history;
-    make_move(ctx, movelist->moves[i], &history);
-    bool legal = !king_in_check(&ctx->bitboard_set, !ctx->search_color);
-    unmake_move(ctx, &history);
-
-    if (legal)
+/* Generates every pseudo-legal move to test whether the side to move has any legal reply. */
+static bool position_has_legal_move(SF_Context *ctx) {
+  MoveList movelist = generate_pseudo_legal_moves(ctx);
+  for (int i = 0; i < movelist.count; ++i) {
+    if (is_move_legal(ctx, movelist.moves[i]))
       return true;
   }
 
   return false;
-}
-
-/* Generates every pseudo-legal move when a subset cannot prove non-terminal state. */
-static bool position_has_legal_move(SF_Context *ctx) {
-  MoveList movelist = generate_pseudo_legal_moves(ctx);
-  return movelist_has_legal_move(ctx, &movelist);
-}
-
-static bool stand_pat_is_legal(SF_Context *ctx, const MoveList *noisy_moves) {
-  return movelist_has_legal_move(ctx, noisy_moves) || position_has_legal_move(ctx);
 }
 
 static int get_null_move_reduction(int depth, int static_eval, int beta) {
