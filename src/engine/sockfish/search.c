@@ -24,25 +24,30 @@ static int get_lmr_reduction(int depth, int legal_moves, bool is_quiet, bool giv
 static void save_killer_move(SF_Context *ctx, Move move, int ply);
 static void adjust_hh_entry(SF_Context *ctx, Move move, int delta);
 static void update_history_heuristic(SF_Context *ctx, Move cutoff_move, const Move *failed_quiet_moves, int failed_quiet_count, int depth);
-static void send_uci_info(const SF_Context *ctx, const HelperThreadData *thread_data, int max_score_so_far, int helper_count, int depth);
+static void send_uci_info(const SF_Context *ctx, int max_score_so_far, int depth);
 
 Move sf_search(SF_Context *ctx) {
-  ctx->nodes       = 0;
-  ctx->start_time  = get_time_ms();
-  ctx->nmp_min_ply = 0;
+  ctx->nodes        = 0;
+  ctx->synced_nodes = 0;
+  ctx->start_time   = get_time_ms();
+  ctx->nmp_min_ply  = 0;
 
   memset(ctx->killer_moves,      0, sizeof(ctx->killer_moves));
   memset(ctx->history_heuristic, 0, sizeof(ctx->history_heuristic));
 
   /* For Safety */
-  atomic_bool local_stop = false;
-  atomic_bool *previous_stop = ctx->should_stop;
+  atomic_bool local_stop             = false;
+  atomic_bool *previous_stop         = ctx->should_stop;
+  _Atomic U64 shared_nodes           = 0;
+  _Atomic U64 *previous_shared_nodes = ctx->shared_nodes;
   if (ctx->should_stop == NULL)
     ctx->should_stop = &local_stop;
+  ctx->shared_nodes = &shared_nodes;
 
   MoveList root_moves = sf_generate_moves(ctx);
   if (root_moves.count == 0) {
-    ctx->should_stop = previous_stop;
+    ctx->should_stop  = previous_stop;
+    ctx->shared_nodes = previous_shared_nodes;
     return MOVE_NONE;
   }
 
@@ -63,10 +68,10 @@ Move sf_search(SF_Context *ctx) {
 
     if (threads != NULL && thread_data != NULL) {
       for (int i=0; i < helper_capacity; ++i) {
-        thread_data[i].ctx             = *ctx;
-        thread_data[i].ctx.should_stop = ctx->should_stop;
-        thread_data[i].thread_id       = i+1; // main-thread's ID=0, helper-threads=>1,2...
-        atomic_init(&thread_data[i].nodes, 0);
+        thread_data[i].ctx              = *ctx;
+        thread_data[i].ctx.should_stop  = ctx->should_stop;
+        thread_data[i].ctx.shared_nodes = ctx->shared_nodes;
+        thread_data[i].thread_id        = i+1; // main-thread's ID=0, helper-threads=>1,2...
 
         if (pthread_create(&threads[i], NULL, helper_search_thread, &thread_data[i]) != 0)
           break;
@@ -129,7 +134,7 @@ Move sf_search(SF_Context *ctx) {
     best_move = best_so_far;
 
     if (ctx->allow_uci_info) {
-      send_uci_info(ctx, thread_data, max_score_so_far, helper_count, depth);
+      send_uci_info(ctx, max_score_so_far, depth);
     }
   }
 
@@ -139,15 +144,20 @@ Move sf_search(SF_Context *ctx) {
 
     for (int i = 0; i < helper_count; ++i) {
       pthread_join(threads[i], NULL);
-      ctx->nodes += atomic_load_explicit(&thread_data[i].nodes, memory_order_relaxed);
     }
-
   }
+
+  if (ctx->nodes > ctx->synced_nodes) {
+    atomic_fetch_add_explicit(&shared_nodes, ctx->nodes - ctx->synced_nodes, memory_order_relaxed);
+    ctx->synced_nodes = ctx->nodes;
+  }
+  ctx->nodes = atomic_load_explicit(&shared_nodes, memory_order_relaxed);
 
   free(threads);
   free(thread_data);
 
-  ctx->should_stop = previous_stop;
+  ctx->should_stop  = previous_stop;
+  ctx->shared_nodes = previous_shared_nodes;
 
   return best_move;
 }
@@ -562,8 +572,19 @@ bool check_stop_conditions(SF_Context *ctx) {
   if (should_stop(ctx))
     return true;
 
-  if ((ctx->nodes & 2047) == 0) { 
-    if (ctx->nodes_limit > 0 && ctx->nodes >= ctx->nodes_limit) {
+  if ((ctx->nodes & 2047) == 0) {
+    U64 total_nodes = ctx->nodes;
+    if (ctx->shared_nodes) {
+      U64 delta = ctx->nodes - ctx->synced_nodes;
+      if (delta > 0) {
+        ctx->synced_nodes = ctx->nodes;
+        total_nodes = atomic_fetch_add_explicit(ctx->shared_nodes, delta, memory_order_relaxed) + delta;
+      } else {
+        total_nodes = atomic_load_explicit(ctx->shared_nodes, memory_order_relaxed);
+      }
+    }
+
+    if (ctx->nodes_limit > 0 && total_nodes >= ctx->nodes_limit) {
       request_search_stop(ctx);
       return true;
     }
@@ -886,16 +907,15 @@ static void update_history_heuristic(SF_Context *ctx, Move cutoff_move, const Mo
 
 
 
-static void send_uci_info(const SF_Context *ctx, const HelperThreadData *thread_data, int max_score_so_far, int helper_count, int depth) {
+static void send_uci_info(const SF_Context *ctx, int max_score_so_far, int depth) {
   U64 current_time = get_time_ms();
   U64 elapsed      = current_time - ctx->start_time;
   if (elapsed == 0) elapsed = 1;
 
   U64 total_nodes = ctx->nodes;
-  if (helper_count > 0) {
-    for (int i = 0; i < helper_count; ++i) {
-      total_nodes += atomic_load_explicit(&thread_data[i].nodes, memory_order_relaxed);
-    }
+  if (ctx->shared_nodes) {
+    total_nodes = atomic_load_explicit(ctx->shared_nodes, memory_order_relaxed)
+                + (ctx->nodes - ctx->synced_nodes);
   }
 
   U64 nps = (total_nodes * 1000) / elapsed;

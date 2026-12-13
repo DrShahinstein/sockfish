@@ -62,6 +62,7 @@ typedef enum {
 typedef struct SF_Context {
   BitboardSet bitboard_set;
   U64 nodes;
+  U64 synced_nodes;
   U64 start_time;
   U64 time_limit;
   U64 nodes_limit;
@@ -79,6 +80,7 @@ typedef struct SF_Context {
   int depth_limit;
   int nmp_min_ply;                     // nmp => null-move-pruning
   atomic_bool *should_stop;
+  _Atomic U64 *shared_nodes;
   bool allow_uci_info;
   bool infinite;
   bool in_null_search;                 // null subtrees do not use game-rule draws

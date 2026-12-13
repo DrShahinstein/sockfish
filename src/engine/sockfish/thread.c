@@ -10,25 +10,24 @@ void *helper_search_thread(void *arg) {
   SF_Context ctx         = data->ctx;
   int thread_id          = data->thread_id;
 
-  ctx.nodes      = 0;
-  ctx.start_time = get_time_ms();
+  ctx.nodes        = 0;
+  ctx.synced_nodes = 0;
+  ctx.start_time   = get_time_ms();
 
-  int depth_offset = (thread_id+1) / 2; // Lazy SMP asymmetry
+  int depth_offset = thread_id % 2; // Lazy SMP asymmetry
 
   MoveList root_moves = sf_generate_moves(&ctx);
-  if (root_moves.count == 0) {
-    atomic_store_explicit(&data->nodes, 0, memory_order_relaxed);
+  if (root_moves.count == 0)
     return NULL;
-  }
 
   Move best_move = root_moves.moves[0];
 
   for (int depth=1; depth <= MAX_DEPTH; ++depth) {
-    if (is_depth_limit_exceeded(&ctx, depth)) break;
-    if (check_stop_conditions(&ctx))          break;
-
     int search_depth = depth + depth_offset;
     if (search_depth > MAX_DEPTH) search_depth = MAX_DEPTH;
+
+    if (is_depth_limit_exceeded(&ctx, search_depth)) break;
+    if (check_stop_conditions(&ctx))                 break;
 
     int alpha            = -INF;
     int beta             = +INF;
@@ -39,7 +38,7 @@ void *helper_search_thread(void *arg) {
 
     CheckMasks masks = generate_check_masks(&ctx);
 
-    int scores[256];
+    int scores[MOVELIST_CAPACITY];
     for (int i = 0; i < movelist.count; ++i) {
       scores[i] = score_move(&ctx, movelist.moves[i], best_so_far, &masks, ROOT_PLY);
     }
@@ -74,7 +73,10 @@ void *helper_search_thread(void *arg) {
     best_move = best_so_far;
   }
 
-  atomic_store_explicit(&data->nodes, ctx.nodes, memory_order_relaxed);
-  
+  if (ctx.shared_nodes && ctx.nodes > ctx.synced_nodes) {
+    atomic_fetch_add_explicit(ctx.shared_nodes, ctx.nodes - ctx.synced_nodes, memory_order_relaxed);
+    ctx.synced_nodes = ctx.nodes;
+  }
+
   return NULL;
 }
