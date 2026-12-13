@@ -1,6 +1,6 @@
 #include "board.h"
 
-inline void clear_annotations(Annotations *anns) {
+void clear_annotations(Annotations *anns) {
   if (!anns) return;
 
   anns->highlight_count = 0;
@@ -8,32 +8,32 @@ inline void clear_annotations(Annotations *anns) {
   anns->drawing_arrow   = false;
 }
 
-inline void start_drawing_arrow(Annotations *anns, Square start) {
+void start_drawing_arrow(Annotations *anns, Square start) {
   if (!anns) return;
 
   anns->drawing_arrow = true;
   anns->arrow_start   = start;
 }
 
-inline void cancel_drawing_arrow(Annotations *anns) {
+void cancel_drawing_arrow(Annotations *anns) {
   if (!anns) return;
 
   anns->drawing_arrow = false;
 }
 
-inline bool is_drawing_arrow(const Annotations *anns) {
+bool is_drawing_arrow(const Annotations *anns) {
   return anns && anns->drawing_arrow;
 }
 
-inline Square get_arrow_start(const Annotations *anns) {
+Square get_arrow_start(const Annotations *anns) {
   return anns ? anns->arrow_start : A1;
 }
 
-inline int get_arrow_count(const Annotations *anns) {
+int get_arrow_count(const Annotations *anns) {
   return anns ? anns->arrow_count : 0;
 }
 
-inline int get_highlight_count(const Annotations *anns) {
+int get_highlight_count(const Annotations *anns) {
   return anns ? anns->highlight_count : 0;
 }
 
