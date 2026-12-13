@@ -34,6 +34,7 @@ void unmake_move(SF_Context *ctx, const MoveHistory *history);
 void make_null_move(SF_Context *ctx, NullMoveHistory *history);
 void unmake_null_move(SF_Context *ctx, const NullMoveHistory *history);
 bool king_in_check(const BitboardSet *bbset, Turn color);
+bool is_move_legal(const SF_Context *ctx, Move move);
 bool has_legal_en_passant_capture(const SF_Context *ctx);
 
 PieceType get_piece_type(const BitboardSet *bbs, Square sq);

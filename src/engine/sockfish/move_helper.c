@@ -137,6 +137,52 @@ bool king_in_check(const BitboardSet *bbset, Turn color) {
   return square_attacked(bbset, king_sq, opponent);
 }
 
+bool is_move_legal(const SF_Context *ctx, Move move) {
+  Square from            = move_from(move);
+  Square to              = move_to(move);
+  MoveType type          = move_type(move);
+  Turn us                = ctx->search_color;
+  BitboardSet after      = ctx->bitboard_set;
+  PieceType moving_piece = get_piece_type(&after, from);
+
+  if (moving_piece == NO_PIECE)
+    return false;
+
+  Square captured_sq = to;
+  if (type == MOVE_EN_PASSANT) {
+    captured_sq = (Square)((int)to + ((us == WHITE) ? -8 : 8));
+  }
+
+  PieceType captured_piece = get_piece_type(&after, captured_sq);
+  remove_piece(&after, from, moving_piece);
+
+  if (captured_piece != NO_PIECE)
+    remove_piece(&after, captured_sq, captured_piece);
+
+  if (type == MOVE_PROMOTION) {
+    place_piece(&after, to, get_promotion_piece(move, us));
+  } else {
+    place_piece(&after, to, moving_piece);
+  }
+
+  if (type == MOVE_CASTLING) {
+    Square rook_from = H1, rook_to = F1;
+    switch (to) {
+      case G1: rook_from = H1; rook_to = F1; break;
+      case C1: rook_from = A1; rook_to = D1; break;
+      case G8: rook_from = H8; rook_to = F8; break;
+      case C8: rook_from = A8; rook_to = D8; break;
+      default: return false;
+    }
+
+    PieceType rook = (us == WHITE) ? W_ROOK : B_ROOK;
+    remove_piece(&after, rook_from, rook);
+    place_piece(&after,  rook_to,   rook);
+  }
+
+  return !king_in_check(&after, us);
+}
+
 bool has_legal_en_passant_capture(const SF_Context *ctx) {
   int ep_sq = (int)ctx->enpassant_sq;
   Turn us   = ctx->search_color;
