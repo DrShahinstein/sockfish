@@ -13,7 +13,10 @@ Overview:
 ## Strength
 
 Estimated at **~2310 ± 64 Elo** on Stockfish's `UCI_Elo` scale (not an official FIDE rating).
-Measured with `cutechess-cli` over 130 blitz games (`4+0.05`, 1 thread, 64 MB hash) against Stockfish 19 (`UCI_LimitStrength`) across 2000–2450 Elo brackets.
+Measured with `cutechess-cli` over 130 blitz games (`4+0.05`, 1 thread, 64 MB hash) against Stockfish 19 (`UCI_LimitStrength`) across 2000–2450 Elo brackets.  
+
+You can challenge Sockfish on <lichess.org>: <https://lichess.org/@/SockfishEngine>  
+Might not be always online.  
 
 ## Build
 
