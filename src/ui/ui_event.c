@@ -4,7 +4,7 @@
 #include <SDL3/SDL.h>
 
 static void handle_text_input_activation(UI_TextInput *ui_text_input, float mx, float my);
-static void handle_text_input_keys(SDL_Event *e, UI_TextInput *input, size_t max_len, void (*load_callback)(const char *, BoardState *), BoardState *board);
+static void handle_text_input_keys(SDL_Event *e, UI_TextInput *input, size_t max_len, void (*load_callback)(const char *, BoardState *), BoardState *board, EngineWrapper *engine);
 
 void ui_handle_event(SDL_Event *e, UI_State *ui, BoardState *board, EngineWrapper *engine) {
   float mx, my;
@@ -119,7 +119,11 @@ void ui_handle_event(SDL_Event *e, UI_State *ui, BoardState *board, EngineWrappe
       }
 
       if (cursor_in_rect(mx, my, &ui->turn_changer.rect)) {
-        board->turn = !board->turn;
+        board->turn         = !board->turn;
+        board->ep_row       = NO_ENPASSANT;
+        board->ep_col       = NO_ENPASSANT;
+        board->promo.active = false;
+        board_update_king_in_check(board);
         board_update_position_hash(board);
       }
     }
@@ -150,8 +154,8 @@ void ui_handle_event(SDL_Event *e, UI_State *ui, BoardState *board, EngineWrappe
     break;
 
   case SDL_EVENT_KEY_DOWN:
-    handle_text_input_keys(e, &ui->fen_loader, MAX_FEN, load_fen, board);
-    handle_text_input_keys(e, &ui->pgn_loader, MAX_PGN, load_pgn, board);
+    handle_text_input_keys(e, &ui->fen_loader, MAX_FEN, load_fen, board, engine);
+    handle_text_input_keys(e, &ui->pgn_loader, MAX_PGN, load_pgn, board, engine);
 
     if (ui->fen_loader.active || ui->pgn_loader.active) return;
 
@@ -179,7 +183,7 @@ static void handle_text_input_activation(UI_TextInput *ui_text_input, float mx, 
   }
 }
 
-static void handle_text_input_keys(SDL_Event *e, UI_TextInput *input, size_t max_len, void (*load_callback)(const char *, BoardState *), BoardState *board) {
+static void handle_text_input_keys(SDL_Event *e, UI_TextInput *input, size_t max_len, void (*load_callback)(const char *, BoardState *), BoardState *board, EngineWrapper *engine) {
   if (!input->active)
     return;
 
@@ -199,6 +203,7 @@ static void handle_text_input_keys(SDL_Event *e, UI_TextInput *input, size_t max
   case SDLK_KP_ENTER:
     if (input->length > 0 && load_callback) {
       load_callback(input->buf, board);
+      engine_request_tt_clear(engine);
       input->active = false;
       SDL_StopTextInput(SDL_GetKeyboardFocus());
     }
@@ -217,9 +222,8 @@ static void handle_text_input_keys(SDL_Event *e, UI_TextInput *input, size_t max
       char *clip = SDL_GetClipboardText();
 
       if (clip) {
-        size_t avail = max_len - input->length - 1;
-        if (avail > 0) {
-          SDL_strlcat(input->buf, clip, avail);
+        if (input->length + 1 < max_len) {
+          SDL_strlcat(input->buf, clip, max_len);
           input->length      = SDL_strlen(input->buf);
           input->cache.valid = false;
         }
