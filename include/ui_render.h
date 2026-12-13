@@ -8,7 +8,7 @@
 #define TEXT_CACHE_MAX_AGE 60000
 
 typedef struct {
-  char text[64];
+  char text[256];
   SDL_Color color;
   TTF_Font *font;
   SDL_Texture *texture;

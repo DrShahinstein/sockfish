@@ -50,7 +50,7 @@ void ui_render(SDL_Renderer *r, UI_State *ui, EngineWrapper *engine, BoardState 
   SDL_FRect turn_changer = ui->turn_changer.rect;
   bool w = board->turn == WHITE;
   if (w) SDL_SetRenderDrawColor(r, 255, 255, 255, 255);
-  else   SDL_SetRenderDrawColor(r, 0, 0, 0, 0);
+  else   SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
   SDL_RenderFillRect(r, &turn_changer);
   SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
   SDL_RenderRect(r, &turn_changer);
@@ -153,5 +153,6 @@ void ui_render_cleanup(void) {
       SDL_DestroyTexture(text_cache.entries[i].texture);
       text_cache.entries[i].texture = NULL;
     }
+    text_cache.entries[i].in_use = false;
   }
 }

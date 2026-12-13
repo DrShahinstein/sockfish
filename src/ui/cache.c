@@ -15,6 +15,7 @@ void evict_old_text_cache(void) {
     if (current_time - entry->last_used > TEXT_CACHE_MAX_AGE) {
       if (entry->texture) {
         SDL_DestroyTexture(entry->texture);
+        entry->texture = NULL;
       }
       entry->in_use = false;
     }
@@ -74,7 +75,9 @@ SDL_Texture *get_text_cache(TTF_Font *font, const char *text, SDL_Color color, f
     slot = oldest_slot;
     if (text_cache.entries[slot].texture) {
       SDL_DestroyTexture(text_cache.entries[slot].texture);
+      text_cache.entries[slot].texture = NULL;
     }
+    text_cache.entries[slot].in_use = false;
   }
 
   TextCacheEntry *entry = &text_cache.entries[slot];
@@ -87,17 +90,24 @@ SDL_Texture *get_text_cache(TTF_Font *font, const char *text, SDL_Color color, f
   }
 
   SDL_Texture *tex = SDL_CreateTextureFromSurface(text_cache.renderer, surf);
+  float surf_w     = (float)surf->w;
+  float surf_h     = (float)surf->h;
+  SDL_DestroySurface(surf);
+
+  if (!tex) {
+    if (out_width)  *out_width  = 0;
+    if (out_height) *out_height = 0;
+    return NULL;
+  }
 
   SDL_strlcpy(entry->text, text, sizeof(entry->text));
   entry->color     = color;
   entry->font      = font;
   entry->texture   = tex;
-  entry->width     = (float)surf->w;
-  entry->height    = (float)surf->h;
+  entry->width     = surf_w;
+  entry->height    = surf_h;
   entry->last_used = current_time;
   entry->in_use    = true;
-
-  SDL_DestroySurface(surf);
 
   if (out_width)  *out_width  = entry->width;
   if (out_height) *out_height = entry->height;
