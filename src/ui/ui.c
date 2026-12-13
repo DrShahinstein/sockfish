@@ -100,26 +100,42 @@ void ui_destroy(UI_State *ui) {
 
 static void init_text_input_buffers(UI_TextInput *text_inp, size_t max_len) {
   text_inp->buf              = SDL_malloc(max_len * sizeof(char));
-  text_inp->buf[0]           = '\0';
   text_inp->cache.line_count = 0;
   text_inp->cache.text_hash  = 0;
   text_inp->cache.wrap_width = 0;
   text_inp->cache.valid      = false;
+  text_inp->wrap_lines       = NULL;
+  text_inp->wrap_line_count  = 0;
+
+  if (!text_inp->buf) {
+    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Failed to allocate text input buffer\n");
+    return;
+  }
+  text_inp->buf[0] = '\0';
 
   int max_lines    = (text_inp->type == FEN) ? 5 : 20;
   int max_buf_size = (text_inp->type == FEN) ? MAX_FEN : MAX_PGN;
 
-  text_inp->wrap_lines      = SDL_malloc(max_lines * sizeof(char *));
-  text_inp->wrap_line_count = max_lines;
+  text_inp->wrap_lines = SDL_malloc((size_t)max_lines * sizeof(char *));
+  if (!text_inp->wrap_lines) {
+    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Failed to allocate wrap line table\n");
+    return;
+  }
 
   for (int i = 0; i < max_lines; ++i) {
-    text_inp->wrap_lines[i]    = SDL_malloc(max_buf_size);
+    text_inp->wrap_lines[i] = SDL_malloc((size_t)max_buf_size);
+    if (!text_inp->wrap_lines[i]) {
+      SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Failed to allocate wrap line buffer\n");
+      break;
+    }
     text_inp->wrap_lines[i][0] = '\0';
+    text_inp->wrap_line_count++;
   }
 }
 
 static void cleanup_text_input_buffers(UI_TextInput *text_inp) {
   SDL_free(text_inp->buf);
+  text_inp->buf = NULL;
 
   if (text_inp->wrap_lines) {
     for (int i = 0; i < text_inp->wrap_line_count; ++i) {

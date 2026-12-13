@@ -16,11 +16,24 @@ static const U64 CONFIG_CHECK_INTERVAL_MS=1000;
 static void check_config(AppState *app);
 
 void sdl(void) {
-  SDL_Init(SDL_INIT_VIDEO);
-  TTF_Init();
+  if (!SDL_Init(SDL_INIT_VIDEO)) {
+    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "SDL_Init failed: %s\n", SDL_GetError());
+    return;
+  }
+
+  if (!TTF_Init()) {
+    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "TTF_Init failed: %s\n", SDL_GetError());
+    SDL_Quit();
+    return;
+  }
+
   init_cursors();
 
-  AppState app = {0};
+  AppState app             = {0};
+  bool engine_initialized  = false;
+  bool ui_initialized      = false;
+  bool board_render_ready  = false;
+  bool ui_render_ready     = false;
 
   app.last_ini_mtime = config_get_modification_time(SOCKFISH_INI);
   app.last_ini_check = SDL_GetTicks();
@@ -65,10 +78,18 @@ void sdl(void) {
   SDL_SetRenderLogicalPresentation(app.renderer, W_WIDTH, W_HEIGHT, SDL_LOGICAL_PRESENTATION_LETTERBOX);
 
   engine_init(&app.engine);
+  engine_initialized = true;
+
   board_init(&app.board);
+
   render_board_init(app.renderer);
+  board_render_ready = true;
+
   ui_init(&app.ui);
+  ui_initialized = true;
+
   ui_render_init(app.renderer);
+  ui_render_ready = true;
 
   app.running = true;
 
@@ -100,13 +121,14 @@ void sdl(void) {
   }
 
 quit:
-  ui_destroy(&app.ui);
+  if (ui_initialized)     ui_destroy(&app.ui);
   cleanup_cursors();
-  engine_destroy(&app.engine);
-  render_board_cleanup();
-  ui_render_cleanup();
-  SDL_DestroyRenderer(app.renderer);
-  SDL_DestroyWindow(app.window);
+  if (engine_initialized) engine_destroy(&app.engine);
+  if (board_render_ready) render_board_cleanup();
+  if (ui_render_ready)    ui_render_cleanup();
+  if (app.renderer)       SDL_DestroyRenderer(app.renderer);
+  if (app.window)         SDL_DestroyWindow(app.window);
+  g_renderer = NULL;
   TTF_Quit();
   SDL_Quit();
 }

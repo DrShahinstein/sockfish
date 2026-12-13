@@ -8,6 +8,8 @@
 
 static int search_thread(void *data);
 
+_Static_assert(MAX_HISTORY + 1 <= SF_MAX_HIST, "BoardState hash_history must fit in SF_Context pos_history");
+
 void engine_init(EngineWrapper *engine) {
   config_load(SOCKFISH_INI, &engine->active_config);
   tt_init(engine->active_config.tt_size_mb); // init transposition table with configured MB
@@ -33,7 +35,8 @@ void engine_update_config(EngineWrapper *engine, const SF_Config *new_config) {
   engine->config_changed = true;
 
   if (engine->thr_working) {
-    engine->abort_search = true;
+    engine->abort_search  = true;
+    engine->last_pos_hash = 0;
   }
   
   SDL_UnlockMutex(engine->mtx);
@@ -155,14 +158,18 @@ static int search_thread(void *data) {
 }
 
 void engine_destroy(EngineWrapper *engine) {
+  if (!engine || !engine->mtx)
+    return;
+
   SDL_LockMutex(engine->mtx);
   engine->should_stop  = true;
   engine->abort_search = true;
-  SDL_SignalCondition(engine->cond);
+  if (engine->cond)
+    SDL_SignalCondition(engine->cond);
   SDL_UnlockMutex(engine->mtx);
 
-  SDL_WaitThread(engine->thr, NULL);
-  SDL_DestroyCondition(engine->cond);
+  if (engine->thr)  SDL_WaitThread(engine->thr, NULL);
+  if (engine->cond) SDL_DestroyCondition(engine->cond);
   SDL_DestroyMutex(engine->mtx);
 
   engine->thr  = NULL;
