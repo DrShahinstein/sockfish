@@ -23,6 +23,7 @@ typedef struct {
 } CheckMasks;
 
 Move sf_search(SF_Context *ctx);
+bool search_root(SF_Context *ctx, const MoveList *root_moves, int depth, Move *best_move, int *best_score);
 int negamax(SF_Context *ctx, int depth, int ply, int alpha, int beta, bool allow_null);
 int quiescence_search(SF_Context *ctx, int ply, int alpha, int beta);
 bool null_move_search(SF_Context *ctx, int depth, int ply, int beta, int static_eval);
@@ -45,3 +46,17 @@ static inline int clamp_int(int value, int min, int max) {
 static inline bool allow_tt_store(const SF_Context *ctx) {
   return ctx->halfmove_clock < RULE50_TT_CUTOFF_THRESHOLD;
 }
+
+static inline U64 flush_shared_nodes(SF_Context *ctx) {
+  if (!ctx->shared_nodes)
+    return ctx->nodes;
+
+  U64 delta = ctx->nodes - ctx->synced_nodes;
+  if (delta > 0) {
+    ctx->synced_nodes = ctx->nodes;
+    return atomic_fetch_add_explicit(ctx->shared_nodes, delta, memory_order_relaxed) + delta;
+  }
+
+  return atomic_load_explicit(ctx->shared_nodes, memory_order_relaxed);
+}
+

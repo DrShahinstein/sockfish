@@ -5,10 +5,8 @@
 #include "movegen.h"
 #include "transposition_table.h"
 #include "thread.h"
-#include "config.h"
 #include <string.h>
 #include <stdlib.h>
-#include <pthread.h>
 
 static bool try_tt_cutoff(const SF_Context *ctx, int depth, int ply, int alpha, int beta, int *score, Move *best_move);
 static bool is_repetition_draw(const SF_Context *ctx, int ply);
@@ -26,19 +24,20 @@ static void send_uci_info(const SF_Context *ctx, int max_score_so_far, int depth
 
 Move sf_search(SF_Context *ctx) {
   tt_new_search();
+  
   ctx->nodes        = 0;
   ctx->synced_nodes = 0;
-  ctx->start_time   = get_time_ms();
   ctx->nmp_min_ply  = 0;
+  ctx->start_time   = get_time_ms();
 
   memset(ctx->killer_moves,      0, sizeof(ctx->killer_moves));
   memset(ctx->history_heuristic, 0, sizeof(ctx->history_heuristic));
 
-  /* For Safety */
   atomic_bool local_stop             = false;
   atomic_bool *previous_stop         = ctx->should_stop;
   _Atomic U64 shared_nodes           = 0;
   _Atomic U64 *previous_shared_nodes = ctx->shared_nodes;
+
   if (ctx->should_stop == NULL)
     ctx->should_stop = &local_stop;
   ctx->shared_nodes = &shared_nodes;
@@ -50,117 +49,77 @@ Move sf_search(SF_Context *ctx) {
     return MOVE_NONE;
   }
 
-  Move best_move = root_moves.moves[0];
+  Move best_move        = root_moves.moves[0];
+  SearchHelpers helpers = {0};
+  start_helper_threads(&helpers, ctx);
 
-  int num_threads = ctx->threads;
-  if (num_threads < SF_THREADS_MIN) num_threads = SF_THREADS_MIN;
-  if (num_threads > SF_THREADS_MAX) num_threads = SF_THREADS_MAX;
-
-  pthread_t *threads            = NULL;
-  HelperThreadData *thread_data = NULL;
-  int helper_count              = 0;
-  int helper_capacity           = num_threads - 1;
-
-  if (helper_capacity > 0) {
-    threads     = (pthread_t*)malloc((size_t)helper_capacity * sizeof(pthread_t));
-    thread_data = (HelperThreadData*)malloc((size_t)helper_capacity * sizeof(HelperThreadData));
-
-    if (threads != NULL && thread_data != NULL) {
-      for (int i=0; i < helper_capacity; ++i) {
-        thread_data[i].ctx              = *ctx;
-        thread_data[i].ctx.should_stop  = ctx->should_stop;
-        thread_data[i].ctx.shared_nodes = ctx->shared_nodes;
-        thread_data[i].thread_id        = i+1; // main-thread's ID=0, helper-threads=>1,2...
-
-        if (pthread_create(&threads[i], NULL, helper_search_thread, &thread_data[i]) != 0)
-          break;
-
-        helper_count++;
-      }
-    } else {
-      free(threads);
-      free(thread_data);
-      threads     = NULL;
-      thread_data = NULL;
-    }
-  }
-
-  /* Main Thread Search Loop */
   for (int depth=1; depth <= MAX_DEPTH; ++depth) {
-    if (is_depth_limit_exceeded(ctx, depth)) break;
-    if (check_stop_conditions(ctx))          break;
-    
-    int alpha            = -INF;
-    int beta             = +INF;
-    int max_score_so_far = -INF;
-    Move best_so_far     = best_move;
+    if (is_depth_limit_exceeded(ctx, depth) || check_stop_conditions(ctx))
+      break;
 
-    MoveList movelist = root_moves;
-    CheckMasks masks  = generate_check_masks(ctx);
+    int score = 0;
+    if (!search_root(ctx, &root_moves, depth, &best_move, &score))
+      break;
 
-    int scores[MOVELIST_CAPACITY]; // scores[i] <===> movelist->moves[i]
-    for (int i=0; i < movelist.count; ++i) {
-      scores[i] = score_move(ctx, movelist.moves[i], best_so_far, &masks, ROOT_PLY);
-    }
-
-    for (int i=0; i < movelist.count; ++i) {
-      bump_highest_scored_move(i, &movelist, scores);
-
-      MoveHistory history;
-      make_move(ctx, movelist.moves[i], &history);
-
-      int score = -negamax(ctx, depth-1, ROOT_PLY+1, -beta, -alpha, ALLOW_NULL);
-
-      unmake_move(ctx, &history);
-
-      if (should_stop(ctx)) break;
-
-      if (score > max_score_so_far) {
-        max_score_so_far = score;
-        best_so_far      = movelist.moves[i];
-      }
-
-      if (score > alpha) {
-        alpha = score;
-      }
-    }
-
-    if (should_stop(ctx)) break;
-
-    if (allow_tt_store(ctx)) {
-      int tt_record_score = score_to_tt(max_score_so_far, ROOT_PLY);
-      tt_record(sf_tt_hash_key(ctx), depth, tt_record_score, TT_EXACT, best_so_far);
-    }
-
-    best_move = best_so_far;
-
-    if (ctx->allow_uci_info) {
-      send_uci_info(ctx, max_score_so_far, depth);
-    }
+    if (ctx->allow_uci_info)
+      send_uci_info(ctx, score, depth);
   }
 
-  /* Shutdown Helper Threads */
-  if (helper_count > 0) {
-    request_search_stop(ctx);
-
-    for (int i = 0; i < helper_count; ++i) {
-      pthread_join(threads[i], NULL);
-    }
-  }
-
-  if (ctx->nodes > ctx->synced_nodes) {
-    atomic_fetch_add_explicit(&shared_nodes, ctx->nodes - ctx->synced_nodes, memory_order_relaxed);
-    ctx->synced_nodes = ctx->nodes;
-  }
-  ctx->nodes = atomic_load_explicit(&shared_nodes, memory_order_relaxed);
-
-  free(threads);
-  free(thread_data);
-
+  stop_helper_threads(&helpers, ctx);
+  ctx->nodes        = flush_shared_nodes(ctx);
   ctx->should_stop  = previous_stop;
   ctx->shared_nodes = previous_shared_nodes;
 
   return best_move;
+}
+
+/* Returns false if the search stopped early, leaving *best_move unchanged. */
+bool search_root(SF_Context *ctx, const MoveList *root_moves, int depth, Move *best_move, int *best_score) {
+  int alpha            = -INF;
+  int beta             = +INF;
+  int max_score_so_far = -INF;
+  Move best_so_far     = *best_move;
+
+  MoveList movelist = *root_moves;
+  CheckMasks masks  = generate_check_masks(ctx);
+
+  int scores[MOVELIST_CAPACITY]; // scores[i] <===> movelist.moves[i]
+  for (int i=0; i < movelist.count; ++i) {
+    scores[i] = score_move(ctx, movelist.moves[i], best_so_far, &masks, ROOT_PLY);
+  }
+
+  for (int i=0; i < movelist.count; ++i) {
+    bump_highest_scored_move(i, &movelist, scores);
+
+    MoveHistory history;
+    make_move(ctx, movelist.moves[i], &history);
+
+    int score = -negamax(ctx, depth - 1, ROOT_PLY + 1, -beta, -alpha, ALLOW_NULL);
+
+    unmake_move(ctx, &history);
+
+    if (should_stop(ctx))
+      return false;
+
+    if (score > max_score_so_far) {
+      max_score_so_far = score;
+      best_so_far      = movelist.moves[i];
+    }
+
+    if (score > alpha)
+      alpha = score;
+  }
+
+  if (allow_tt_store(ctx)) {
+    int tt_record_score = score_to_tt(max_score_so_far, ROOT_PLY);
+    tt_record(sf_tt_hash_key(ctx), depth, tt_record_score, TT_EXACT, best_so_far);
+  }
+
+  *best_move = best_so_far;
+  if (best_score)
+    *best_score = max_score_so_far;
+
+  return true;
 }
 
 int negamax(SF_Context *ctx, int depth, int ply, int alpha, int beta, bool allow_null) {
@@ -569,16 +528,7 @@ bool check_stop_conditions(SF_Context *ctx) {
     return true;
 
   if ((ctx->nodes & 2047) == 0) {
-    U64 total_nodes = ctx->nodes;
-    if (ctx->shared_nodes) {
-      U64 delta = ctx->nodes - ctx->synced_nodes;
-      if (delta > 0) {
-        ctx->synced_nodes = ctx->nodes;
-        total_nodes = atomic_fetch_add_explicit(ctx->shared_nodes, delta, memory_order_relaxed) + delta;
-      } else {
-        total_nodes = atomic_load_explicit(ctx->shared_nodes, memory_order_relaxed);
-      }
-    }
+    U64 total_nodes = flush_shared_nodes(ctx);
 
     if (ctx->nodes_limit > 0 && total_nodes >= ctx->nodes_limit) {
       request_search_stop(ctx);
@@ -890,23 +840,6 @@ static void update_history_heuristic(SF_Context *ctx, Move cutoff_move, const Mo
     adjust_hh_entry(ctx, failed_quiet_moves[i], -malus);
   }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 static void send_uci_info(const SF_Context *ctx, int max_score_so_far, int depth) {
   U64 current_time = get_time_ms();
