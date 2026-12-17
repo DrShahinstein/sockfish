@@ -15,6 +15,8 @@ static bool likely_giving_check(Move move, PieceType attacker, const CheckMasks 
 static int piece_value(PieceType p);
 static bool has_non_pawn_material(const SF_Context *ctx);
 static bool position_has_legal_move(SF_Context *ctx);
+static bool can_reverse_futility_prune(int depth, int beta, int static_eval, bool is_pv, bool in_check);
+static bool can_null_move_prune(const SF_Context *ctx, int depth, int ply, int beta, int static_eval, bool allow_null, bool in_check);
 static int get_null_move_reduction(int depth, int static_eval, int beta);
 static int get_lmr_reduction(int depth, int legal_moves, bool is_quiet, bool gives_check, bool in_check);
 static void save_killer_move(SF_Context *ctx, Move move, int ply);
@@ -154,20 +156,11 @@ int negamax(SF_Context *ctx, int depth, int ply, int alpha, int beta, bool allow
   int static_eval = sf_evaluate_position(ctx);
   bool in_check   = king_in_check(&ctx->bitboard_set, ctx->search_color);
   bool is_pv      = (beta - alpha) > 1;
-  bool rfp        = !is_pv && !in_check &&
-                    depth <= RFP_MAX_DEPTH &&
-                    beta > -MATE_BOUND && beta < MATE_BOUND &&
-                    static_eval - RFP_MARGIN * depth >= beta;
 
-  if (rfp)
+  if (can_reverse_futility_prune(depth, beta, static_eval, is_pv, in_check))
     return static_eval;
 
-  bool nmp        = allow_null && ply >= ctx->nmp_min_ply &&
-                    depth >= 3 && !in_check &&
-                    beta > -MATE_BOUND && beta < MATE_BOUND &&
-                    has_non_pawn_material(ctx) && static_eval >= beta;
-
-  if (nmp) {
+  if (can_null_move_prune(ctx, depth, ply, beta, static_eval, allow_null, in_check)) {
     if (null_move_search(ctx, depth, ply, beta, static_eval))
       return beta;
 
@@ -766,6 +759,35 @@ static bool position_has_legal_move(SF_Context *ctx) {
   }
 
   return false;
+}
+
+/*
+ * Reverse Futility Pruning (RFP) Conditions:
+ * 1. Not on a PV node and not currently in check
+ * 2. Shallow enough that static eval is a reliable approximation (depth <= RFP_MAX_DEPTH)
+ * 3. Beta is not a mate score
+ * 4. Static eval still beats beta after subtracting a depth-scaled safety margin
+ */
+static bool can_reverse_futility_prune(int depth, int beta, int static_eval, bool is_pv, bool in_check) {
+  return !is_pv && !in_check &&
+         depth <= RFP_MAX_DEPTH &&
+         !is_mate_score(beta) &&
+         static_eval - RFP_MARGIN * depth >= beta;
+}
+
+/*
+ * Null Move Pruning (NMP) Conditions:
+ * 1. Allowed here (no back-to-back null moves) and outside a verification window
+ * 2. Enough remaining depth (depth >= 3) and not currently in check
+ * 3. Beta is not a mate score
+ * 4. Side to move has non-pawn material (avoids pawn-endgame zugzwang traps)
+ * 5. Static eval already meets or exceeds beta
+ */
+static bool can_null_move_prune(const SF_Context *ctx, int depth, int ply, int beta, int static_eval, bool allow_null, bool in_check) {
+  return allow_null && ply >= ctx->nmp_min_ply &&
+         depth >= 3 && !in_check &&
+         !is_mate_score(beta) &&
+         has_non_pawn_material(ctx) && static_eval >= beta;
 }
 
 static int get_null_move_reduction(int depth, int static_eval, int beta) {

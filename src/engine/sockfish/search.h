@@ -3,6 +3,16 @@
 #include "sockfish.h"
 #include "movegen.h"
 
+/*
+ * Search Glossary:
+ * - TT  (Transposition Table):      Caches previously searched positions by Zobrist hash.
+ * - PV  (Principal Variation):      Best line of play found so far, searched with a full [alpha, beta] window.
+ * - HH  (History Heuristic):        Scores quiet moves that historically caused beta cutoffs.
+ * - RFP (Reverse Futility Pruning): Prunes shallow nodes whose static eval already beats beta by a wide margin.
+ * - NMP (Null Move Pruning):        Tests passing the turn; if even a free move for the opponent fails high, prune.
+ * - LMR (Late Move Reductions):     Searches late quiet moves at reduced depth, re-searching if they surprise.
+ */
+
 #define INF 9999999
 #define MATE_SCORE 9000000
 #define MATE_BOUND 8000000
@@ -43,6 +53,10 @@ static inline int clamp_int(int value, int min, int max) {
   if (value < min) return min;
   if (value > max) return max;
   return value;
+}
+
+static inline bool is_mate_score(int score) {
+  return score >= MATE_BOUND || score <= -MATE_BOUND;
 }
 
 static inline bool allow_tt_store(const SF_Context *ctx) {
