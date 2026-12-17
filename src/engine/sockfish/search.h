@@ -14,6 +14,8 @@ static const int ALLOW_NULL=true;
 static const int DEPTH_0=0;
 static const int HH_LIMIT=8192;
 static const int HH_DELTA_MAX=MAX_DEPTH*MAX_DEPTH;
+static const int RFP_MAX_DEPTH=5;
+static const int RFP_MARGIN=85;
 
 typedef struct {
   U64 pawn;

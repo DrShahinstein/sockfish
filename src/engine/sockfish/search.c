@@ -153,6 +153,15 @@ int negamax(SF_Context *ctx, int depth, int ply, int alpha, int beta, bool allow
 
   int static_eval = sf_evaluate_position(ctx);
   bool in_check   = king_in_check(&ctx->bitboard_set, ctx->search_color);
+  bool is_pv      = (beta - alpha) > 1;
+  bool rfp        = !is_pv && !in_check &&
+                    depth <= RFP_MAX_DEPTH &&
+                    beta > -MATE_BOUND && beta < MATE_BOUND &&
+                    static_eval - RFP_MARGIN * depth >= beta;
+
+  if (rfp)
+    return static_eval;
+
   bool nmp        = allow_null && ply >= ctx->nmp_min_ply &&
                     depth >= 3 && !in_check &&
                     beta > -MATE_BOUND && beta < MATE_BOUND &&
