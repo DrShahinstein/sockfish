@@ -5,8 +5,12 @@
 #include "movegen.h"
 #include "transposition_table.h"
 #include "thread.h"
+#include <math.h>
 #include <string.h>
 #include <stdlib.h>
+
+static int lmr_table[MAX_DEPTH + 1][LMR_TABLE_MOVES];
+static void init_lmr_table(void);
 
 static bool try_tt_cutoff(const SF_Context *ctx, int depth, int ply, int alpha, int beta, int *score, Move *best_move);
 static bool is_repetition_draw(const SF_Context *ctx, int ply);
@@ -18,13 +22,15 @@ static bool position_has_legal_move(SF_Context *ctx);
 static bool can_reverse_futility_prune(int depth, int beta, int static_eval, bool is_pv, bool in_check);
 static bool can_null_move_prune(const SF_Context *ctx, int depth, int ply, int beta, int static_eval, bool allow_null, bool in_check);
 static int get_null_move_reduction(int depth, int static_eval, int beta);
-static int get_lmr_reduction(int depth, int legal_moves, bool is_quiet, bool gives_check, bool in_check);
+static bool can_late_move_reduce(int depth, int legal_moves, bool is_quiet, bool gives_check, bool in_check);
+static int get_lmr_reduction(int depth, int legal_moves, bool is_pv);
 static void save_killer_move(SF_Context *ctx, Move move, int ply);
 static void adjust_hh_entry(SF_Context *ctx, Move move, int delta);
 static void update_history_heuristic(SF_Context *ctx, Move cutoff_move, const Move *failed_quiet_moves, int failed_quiet_count, int depth);
 static void send_uci_info(const SF_Context *ctx, int max_score_so_far, int depth);
 
 Move sf_search(SF_Context *ctx) {
+  init_lmr_table();
   tt_new_search();
   
   ctx->nodes        = 0;
@@ -212,7 +218,9 @@ int negamax(SF_Context *ctx, int depth, int ply, int alpha, int beta, bool allow
 
     /* Next moves: Reductional approach */
     else {
-      int r = get_lmr_reduction(depth, legal_moves, is_quiet, gives_check, in_check);
+      int r = 0;
+      if (can_late_move_reduce(depth, legal_moves, is_quiet, gives_check, in_check))
+        r = get_lmr_reduction(depth, legal_moves, is_pv);
       
       /* Quick zero-window search at reduced depth */
       score = -negamax(ctx, depth-1-r, ply+1, -alpha-1, -alpha, ALLOW_NULL);
@@ -804,26 +812,49 @@ static int get_null_move_reduction(int depth, int static_eval, int beta) {
 }
 
 /*
- * LMR (Late Move Reductions) Conditions:
- * 1. Depth must be at least 3 (do not reduce at shallow depths)
- * 2. Must have searched at least 3 moves already (protect TT move and good captures)
- * 3. The move must be quiet (no captures or promotions)
- * 4. The move must not give a check
- * 5. We must not currently be in check
+ * Precomputes the Late Move Reduction (LMR) lookup table once using a smooth
+ * logarithmic curve: deeper searches and later moves get larger reductions.
  */
-static int get_lmr_reduction(int depth, int legal_moves, bool is_quiet, bool gives_check, bool in_check) {
-  if (depth >= 3 && legal_moves >= 4 && is_quiet && !gives_check && !in_check) {
-    int reduction = 1;
-    
-    // aggressive reduction: if depth is high and the move is searched very late, reduce further
-    if (depth >= 5 && legal_moves >= 6) {
-      reduction = 2;
+static void init_lmr_table(void) {
+  static bool initialized = false;
+  if (initialized)
+    return;
+
+  for (int depth=1; depth <= MAX_DEPTH; ++depth) {
+    for (int move=1; move < LMR_TABLE_MOVES; ++move) {
+      lmr_table[depth][move] = (int)(LMR_BASE + log((double)depth) * log((double)move) / LMR_DIVISOR);
     }
-    
-    return reduction;
   }
-  
-  return 0; // LMR conditions aren't met so we'll keep going with a full-depth search
+
+  initialized = true;
+}
+
+/*
+ * Late Move Reductions (LMR) Conditions:
+ * 1. Depth must be at least LMR_MIN_DEPTH (do not reduce at shallow depths)
+ * 2. Must have searched at least LMR_MIN_MOVE - 1 moves already (protect TT move and good captures)
+ * 3. The move must be quiet (no captures or promotions)
+ * 4. The move must not give a check, and we must not currently be in check
+ */
+static bool can_late_move_reduce(int depth, int legal_moves, bool is_quiet, bool gives_check, bool in_check) {
+  return depth >= LMR_MIN_DEPTH && legal_moves >= LMR_MIN_MOVE &&
+         is_quiet && !gives_check && !in_check;
+}
+
+/*
+ * Computes the LMR ply reduction from the precomputed logarithmic table.
+ * PV nodes reduce 1 ply less for accuracy, and reductions are clamped so the
+ * reduced search stays at depth >= 1 (never drops straight into qsearch).
+ */
+static int get_lmr_reduction(int depth, int legal_moves, bool is_pv) {
+  int d = clamp_int(depth,       1, MAX_DEPTH);
+  int m = clamp_int(legal_moves, 1, LMR_TABLE_MOVES - 1);
+
+  int reduction = lmr_table[d][m];
+  if (is_pv)
+    reduction--;
+
+  return clamp_int(reduction, 0, depth - 2);
 }
 
 static void save_killer_move(SF_Context *ctx, Move move, int ply) {
@@ -927,3 +958,4 @@ static void send_uci_info(const SF_Context *ctx, int max_score_so_far, int depth
   fputs(line, stdout);
   fflush(stdout);
 }
+

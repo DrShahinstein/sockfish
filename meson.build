@@ -5,6 +5,8 @@ project('sockfish', 'c', version : '0.1.0',
   ]
 )
 
+cc             = meson.get_compiler('c')
+math_dep       = cc.find_library('m', required : false)
 thread_dep     = dependency('threads')
 sdl3_dep       = dependency('sdl3',       required : false)
 sdl3_image_dep = dependency('sdl3-image', required : false)
@@ -32,7 +34,7 @@ engine_sources = files(
 sockfish_engine_lib = static_library('sockfish-engine',
   engine_sources,
   include_directories : engine_inc,
-  dependencies : [thread_dep],
+  dependencies : [thread_dep, math_dep],
 )
 
 is_debugging = get_option('buildtype') == 'debug'
@@ -41,7 +43,7 @@ executable('sockfish-uci',
   sources : 'src/main_uci.c',
   link_with : sockfish_engine_lib,
   include_directories : engine_inc,
-  dependencies : [thread_dep],
+  dependencies : [thread_dep, math_dep],
   win_subsystem : 'console',
   install : true,
 )
@@ -78,7 +80,7 @@ if sdl3_dep.found() and sdl3_image_dep.found() and sdl3_ttf_dep.found()
     sources : 'src/main_sdl.c',
     link_with : [sockfish_sdl_lib, sockfish_engine_lib],
     include_directories : [app_inc, sdl3_inc],
-    dependencies : [sdl3_dep, sdl3_image_dep, sdl3_ttf_dep, thread_dep],
+    dependencies : [sdl3_dep, sdl3_image_dep, sdl3_ttf_dep, thread_dep, math_dep],
     win_subsystem : is_debugging ? 'console' : 'windows',
     install : true,
   )

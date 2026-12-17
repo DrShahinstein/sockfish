@@ -18,6 +18,7 @@
 #define MATE_BOUND 8000000
 #define MAX_DEPTH 40
 #define RULE50_TT_CUTOFF_THRESHOLD 90
+#define LMR_TABLE_MOVES 64
 
 static const int ROOT_PLY=0;
 static const int ALLOW_NULL=true;
@@ -26,6 +27,10 @@ static const int HH_LIMIT=8192;
 static const int HH_DELTA_MAX=MAX_DEPTH*MAX_DEPTH;
 static const int RFP_MAX_DEPTH=5;
 static const int RFP_MARGIN=85;
+static const int LMR_MIN_DEPTH=3;
+static const int LMR_MIN_MOVE=4;
+static const double LMR_BASE=0.75;
+static const double LMR_DIVISOR=2.25;
 
 typedef struct {
   U64 pawn;
