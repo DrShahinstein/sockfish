@@ -12,11 +12,12 @@ Overview:
 
 ## Strength
 
-Estimated at **~2310 ± 64 Elo** on Stockfish's `UCI_Elo` scale (not an official FIDE rating).
-Measured with `cutechess-cli` over 130 blitz games (`4+0.05`, 1 thread, 64 MB hash) against Stockfish 19 (`UCI_LimitStrength`) across 2000–2450 Elo brackets.  
+[![Lichess Blitz](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Flichess.org%2Fapi%2Fuser%2FSockfishEngine&query=%24.perfs.blitz.rating&label=Lichess%20Blitz&logo=lichess&logoColor=white&color=brightgreen)](https://lichess.org/@/SockfishEngine)
+[![Lichess Bullet](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Flichess.org%2Fapi%2Fuser%2FSockfishEngine&query=%24.perfs.bullet.rating&label=Lichess%20Bullet&logo=lichess&logoColor=white&color=blue)](https://lichess.org/@/SockfishEngine)
+[![Lichess Games](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Flichess.org%2Fapi%2Fuser%2FSockfishEngine&query=%24.count.all&label=Games&logo=lichess&logoColor=white&color=lightgrey)](https://lichess.org/@/SockfishEngine)
 
-You can challenge Sockfish on <lichess.org>: <https://lichess.org/@/SockfishEngine>  
-Might not be always online.  
+You can challenge Sockfish on lichess: <https://lichess.org/@/SockfishEngine>  
+Might not be always online.
 
 ## Build
 
