@@ -11,6 +11,7 @@
  * - RFP (Reverse Futility Pruning): Prunes shallow nodes whose static eval already beats beta by a wide margin.
  * - NMP (Null Move Pruning):        Tests passing the turn; if even a free move for the opponent fails high, prune.
  * - LMR (Late Move Reductions):     Searches late quiet moves at reduced depth, re-searching if they surprise.
+ * - SEE (Static Exchange Eval):     Simulates recaptures on a single square to spot winning vs losing captures.
  */
 
 #define INF 9999999

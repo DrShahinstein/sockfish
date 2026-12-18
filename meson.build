@@ -20,6 +20,7 @@ engine_sources = files(
   'src/engine/sockfish/fen.c',
   'src/engine/sockfish/bitboard.c',
   'src/engine/sockfish/search.c',
+  'src/engine/sockfish/see.c',
   'src/engine/sockfish/movegen.c',
   'src/engine/sockfish/move_helper.c',
   'src/engine/sockfish/evaluation.c',

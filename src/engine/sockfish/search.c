@@ -1,4 +1,5 @@
 #include "search.h"
+#include "see.h"
 #include "sockfish.h"
 #include "evaluation.h"
 #include "move_helper.h"
@@ -349,9 +350,14 @@ int quiescence_search(SF_Context *ctx, int ply, int alpha, int beta) {
 
   for (int i = 0; i < movelist.count; ++i) {
     bump_highest_scored_move(i, &movelist, scores);
+    Move move = movelist.moves[i];
+
+    /* Skip losing captures/promotions in quiescence search (when not escaping check). */
+    if (!in_check && !see_at_least(ctx, move, 0))
+      continue;
 
     MoveHistory history;
-    make_move(ctx, movelist.moves[i], &history);
+    make_move(ctx, move, &history);
 
     if (king_in_check(&ctx->bitboard_set, !ctx->search_color)) {
       unmake_move(ctx, &history);
@@ -449,19 +455,23 @@ int score_move(const SF_Context *ctx, Move move, Move best_so_far, const CheckMa
   PieceType attacker = get_piece_type(bbset, from);
   PieceType victim   = get_piece_type(bbset, to);
 
-  bool check      = likely_giving_check(move, attacker, masks);
-  bool capture    = victim != NO_PIECE;
-  bool promote    = type == MOVE_PROMOTION;
-  bool castle     = type == MOVE_CASTLING;
-  bool en_passant = type == MOVE_EN_PASSANT;
-  bool quiet      = type == MOVE_NORMAL && victim == NO_PIECE;
+  bool check        = likely_giving_check(move, attacker, masks);
+  bool capture      = victim != NO_PIECE;
+  bool good_capture = capture && see_at_least(ctx, move, 0);
+  bool good_check   = check && (!capture || good_capture);
+  bool promote      = type == MOVE_PROMOTION;
+  bool castle       = type == MOVE_CASTLING;
+  bool en_passant   = type == MOVE_EN_PASSANT;
+  bool quiet        = type == MOVE_NORMAL && victim == NO_PIECE;
 
   int score = 0;
 
-  if (check)
+  if (good_check)
     score += 50000;
-  if (capture)
-    score += 50000 + piece_value(victim)*10 - piece_value(attacker);
+  if (capture) {
+    int capture_priority = piece_value(victim) * 10 - piece_value(attacker);
+    score += (good_capture ? 50000 : -50000) + capture_priority;
+  }
   if (promote)
     score += 60000;
   if (en_passant)
